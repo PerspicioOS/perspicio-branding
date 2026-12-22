@@ -1,0 +1,7 @@
+/build/
+/debian/.debhelper/
+/debian/perspicio-branding/
+/debian/files
+/debian/debhelper-build-stamp
+/debian/*.substvars
+__pycache__/

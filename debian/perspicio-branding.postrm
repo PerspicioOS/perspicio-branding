@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ]; then
+    rm -f /usr/share/sddm/themes/perspicio/theme.conf.user
+    [ ! -d /usr/share/sddm/themes/perspicio ] || rmdir --ignore-fail-on-non-empty /usr/share/sddm/themes/perspicio
+fi
+
+#DEBHELPER#
+
+exit 0

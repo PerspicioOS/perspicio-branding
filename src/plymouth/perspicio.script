@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Perspicio OS
+#
+# Monograma oficial no centro, com um pulso leve de opacidade. Pede a senha do disco cifrado e
+# mostra mensagens do sistema (verificação de disco, atualizações).
+
+DEEP.r = 0.024; DEEP.g = 0.075; DEEP.b = 0.180;    # 06132E
+Window.SetBackgroundTopColor(DEEP.r, DEEP.g, DEEP.b);
+Window.SetBackgroundBottomColor(DEEP.r, DEEP.g, DEEP.b);
+
+screen.x = Window.GetX();
+screen.y = Window.GetY();
+screen.w = Window.GetWidth();
+screen.h = Window.GetHeight();
+
+# ---------- Monograma ----------
+short = Math.Min(screen.w, screen.h);
+size = Math.Int(short * 0.16);
+symbol = Image("symbol.png").Scale(size, size);
+logo = Sprite(symbol);
+logo.x = Math.Int(screen.x + (screen.w - size) / 2);
+logo.y = Math.Int(screen.y + (screen.h - size) / 2);
+logo.SetPosition(logo.x, logo.y, 10);
+below = logo.y + size * 1.55;
+
+frame = 0;
+fun refresh() {
+    # 50 quadros por segundo; muda a opacidade a cada 4, ciclo de 2,2 s entre 72% e 100%
+    global.frame++;
+    if (global.frame % 4 == 0)
+        logo.SetOpacity(0.86 + 0.14 * Math.Cos(global.frame / 110 * 2 * Math.Pi));
+    # O Plymouth nem sempre avisa que a mensagem acabou: ela some sozinha 8 s depois da última
+    if (global.message_end && global.frame > global.message_end) {
+        message.sprite.SetOpacity(0);
+        global.message_end = 0;
+    }
+}
+Plymouth.SetRefreshFunction(refresh);
+
+fun center(sprite, image, y) {
+    sprite.SetImage(image);
+    sprite.SetPosition(Math.Int(screen.x + (screen.w - image.GetWidth()) / 2), Math.Int(y), 20);
+}
+
+# ---------- Senha do disco ----------
+field.image = Image("field.png");
+bullet.image = Image("bullet.png");
+field.sprite = Sprite();
+prompt.sprite = Sprite();
+bullets = [];
+
+fun hide_password() {
+    field.sprite.SetOpacity(0);
+    prompt.sprite.SetOpacity(0);
+    for (i = 0; bullets[i]; i++)
+        bullets[i].SetOpacity(0);
+}
+fun password(text, count) {
+    center(prompt.sprite, Image.Text(text, 0.96, 0.98, 1), below - 30);
+    prompt.sprite.SetOpacity(1);
+    center(field.sprite, field.image, below);
+    field.sprite.SetOpacity(1);
+    for (i = 0; bullets[i]; i++)
+        bullets[i].SetOpacity(0);
+    if (count > 20)
+        count = 20;
+    left = screen.x + (screen.w - (count * 15 - 5)) / 2;
+    for (i = 0; i < count; i++) {
+        if (!bullets[i])
+            bullets[i] = Sprite(bullet.image);
+        bullets[i].SetPosition(Math.Int(left + i * 15), Math.Int(below + 16), 30);
+        bullets[i].SetOpacity(1);
+    }
+}
+Plymouth.SetDisplayPasswordFunction(password);
+
+fun question(text, answer) {
+    center(prompt.sprite, Image.Text(text + " " + answer, 0.96, 0.98, 1), below - 30);
+    prompt.sprite.SetOpacity(1);
+}
+Plymouth.SetDisplayQuestionFunction(question);
+Plymouth.SetDisplayNormalFunction(hide_password);
+
+# ---------- Mensagens ----------
+message.sprite = Sprite();
+fun show_message(text) {
+    center(message.sprite, Image.Text(text, 0.64, 0.65, 0.69), screen.y + screen.h * 0.88);
+    message.sprite.SetOpacity(1);
+    global.message_end = global.frame + 400;
+}
+fun hide_message(text) {
+    message.sprite.SetOpacity(0);
+}
+Plymouth.SetDisplayMessageFunction(show_message);
+Plymouth.SetHideMessageFunction(hide_message);
+
+status.sprite = Sprite();
+fun system_update(percent) {
+    center(status.sprite, Image.Text(percent + "%", 0.96, 0.98, 1), below - 30);
+}
+Plymouth.SetSystemUpdateFunction(system_update);
+
+fun quit() {
+    hide_password();
+    logo.SetOpacity(1);
+}
+Plymouth.SetQuitFunction(quit);

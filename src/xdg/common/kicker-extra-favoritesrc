@@ -1,0 +1,4 @@
+# Favoritos iniciais do menu, só para usuários novos; os que não estão instalados são ignorados
+[General]
+IgnoreDefaults=true
+Prepend=preferred://browser;fine.desktop;vox.desktop;pstore.desktop;pconfig.desktop

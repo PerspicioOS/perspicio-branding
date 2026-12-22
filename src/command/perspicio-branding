@@ -1,0 +1,421 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Perspicio OS
+#
+# Aplica e desfaz a identidade visual do Perspicio OS. Instalar o pacote não muda nada: só este
+# comando, chamado de propósito, ativa o visual, sempre pelas ferramentas do próprio Plasma.
+set -eu
+
+VERSION=@VERSION@
+ETC=/etc/perspicio-branding
+SDDM_CONF=/etc/sddm.conf.d/20-perspicio-branding.conf
+SPLASH_CONF=/etc/xdg/ksplashrc
+SDDM_THEME=/usr/share/sddm/themes/perspicio
+PLYMOUTH_CONF=/etc/plymouth/plymouthd.conf
+PLYMOUTH_THEME=/usr/share/plymouth/themes/perspicio/perspicio.plymouth
+PLYMOUTH_ALT=/usr/share/plymouth/themes/default.plymouth
+
+usage() {
+    cat <<EOF
+Perspicio Branding $VERSION
+
+Para o seu usuário (dentro da sessão do Plasma, sem sudo):
+  perspicio-branding apply [light|dark] [--keep-panel]
+        aplica o visual e o painel do Perspicio OS; --keep-panel mantém o painel atual
+  perspicio-branding effects off|on
+        desliga ou religa transparências, desfoque e animações
+  perspicio-branding revert
+        volta ao visual e ao painel de antes
+  perspicio-branding status
+
+Para o computador (novos usuários, login e inicialização):
+  sudo perspicio-branding system enable [light|dark] [--no-plymouth]
+  sudo perspicio-branding system disable
+EOF
+}
+
+die() { echo "perspicio-branding: $*" >&2; exit 1; }
+say() { echo "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# ==================== Usuário ====================
+
+# Chaves que o visual altera: arquivo|grupo|chave|valor padrão do Plasma
+KEYS='kdeglobals|KDE|widgetStyle|Breeze
+kdeglobals|General|ColorScheme|BreezeLight
+kdeglobals|Icons|Theme|breeze
+plasmarc|Theme|name|default
+kcminputrc|Mouse|cursorTheme|breeze_cursors
+kwinrc|org.kde.kdecoration2|library|org.kde.breeze
+kwinrc|org.kde.kdecoration2|theme|Breeze
+kwinrc|org.kde.kdecoration2|ButtonsOnLeft|M
+kwinrc|org.kde.kdecoration2|ButtonsOnRight|HIAX
+kwinrc|Effect-blur|BlurStrength|
+ksplashrc|KSplash|Engine|KSplashQML
+ksplashrc|KSplash|Theme|org.kde.Breeze
+kscreenlockerrc|Greeter/Wallpaper/org.kde.image/General|Image|
+kscreenlockerrc|Greeter/Wallpaper/org.kde.image/General|PreviewImage|'
+PANEL_FILES="plasma-org.kde.plasma.desktop-appletsrc plasmashellrc"
+LOCK=Greeter/Wallpaper/org.kde.image/General
+
+# "a/b" vira --group a --group b (os nomes usados aqui não têm espaços, daí a expansão sem aspas)
+groups() { echo "$1" | tr / '\n' | while read -r g; do printf -- '--group %s ' "$g"; done; }
+# shellcheck disable=SC2046
+get() { kreadconfig6 --file "$1" $(groups "$2") --key "$3" --default "${4-}"; }
+# shellcheck disable=SC2046
+put() { kwriteconfig6 --notify --file "$1" $(groups "$2") --key "$3" -- "$4"; }
+# shellcheck disable=SC2046
+unset_key() { kwriteconfig6 --notify --file "$1" $(groups "$2") --key "$3" --delete ""; }
+
+snapshot() {
+    echo "$KEYS" | while IFS='|' read -r file group key default; do
+        printf '%s|%s|%s|%s\n' "$file" "$group" "$key" "$(get "$file" "$group" "$key" "$default")"
+    done
+}
+lookup() {
+    awk -F'|' -v f="$2" -v g="$3" -v k="$4" \
+        '$1 == f && $2 == g && $3 == k { sub(/^[^|]*\|[^|]*\|[^|]*\|/, ""); print; exit }' "$1"
+}
+
+user_env() {
+    [ "$(id -u)" -ne 0 ] || die "este comando é do usuário; rode sem sudo."
+    [ -n "${HOME-}" ] || die "a variável HOME está vazia."
+    for tool in kreadconfig6 kwriteconfig6 plasma-apply-lookandfeel; do
+        have "$tool" || die "falta a ferramenta $tool do KDE Plasma."
+    done
+    CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+    STATE="${XDG_STATE_HOME:-$HOME/.local/state}/perspicio-branding"
+    # O startplasma põe aqui os padrões do tema global; garante a mesma leitura fora dele (tty, ssh)
+    case ":${XDG_CONFIG_DIRS:=/etc/xdg}:" in
+        *":$CONF/kdedefaults:"*) ;;
+        *) XDG_CONFIG_DIRS="$CONF/kdedefaults:$XDG_CONFIG_DIRS" ;;
+    esac
+    export XDG_CONFIG_DIRS
+}
+need_session() {
+    [ -n "${WAYLAND_DISPLAY-}${DISPLAY-}" ] || die "abra um terminal dentro da sessão do Plasma."
+}
+kwin() { dbus-send --session --type=method_call --dest=org.kde.KWin "$@" 2>/dev/null || true; }
+shell_running() {
+    dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.NameHasOwner \
+        string:org.kde.plasmashell 2>/dev/null | grep -q 'boolean true'
+}
+
+# Favoritos do menu: a lista é do usuário, então só entram os aplicativos nativos que faltam
+favorites() {
+    dbus-send --session --print-reply=literal --dest=org.kde.ActivityManager /ActivityManager/Resources/Linking \
+        "org.kde.ActivityManager.ResourcesLinking.$1" string:org.kde.plasma.favorites.applications \
+        "string:applications:$2.desktop" string::global 2>/dev/null
+}
+add_favorites() {
+    for app in fine vox pstore pconfig; do
+        [ -f "/usr/share/applications/$app.desktop" ] || continue
+        case "$(favorites IsResourceLinkedToActivity "$app")" in
+            *false*) favorites LinkResourceToActivity "$app" >/dev/null && echo "$app" >> "$STATE/favorites" ;;
+        esac
+    done
+}
+remove_favorites() {
+    [ -f "$STATE/favorites" ] || return 0
+    while read -r app; do favorites UnlinkResourceFromActivity "$app" </dev/null || true; done < "$STATE/favorites"
+    rm -f -- "${STATE:?}/favorites"
+}
+
+# O painel só relê o estilo quando o plasmarc do usuário muda; os padrões do tema ficam em outro arquivo
+refresh_style() { touch "$CONF/plasmarc"; }
+
+stop_shell() {
+    SHELL_UNIT=
+    shell_running || return 0
+    if have systemctl && systemctl --user -q is-active plasma-plasmashell.service 2>/dev/null; then
+        SHELL_UNIT=systemd
+        systemctl --user stop plasma-plasmashell.service
+    else
+        SHELL_UNIT=direct
+        dbus-send --session --type=method_call --dest=org.kde.plasmashell /MainApplication org.qtproject.Qt.QCoreApplication.quit
+    fi
+    n=0
+    while shell_running && [ "$n" -lt 50 ]; do sleep 0.2; n=$((n + 1)); done
+    if shell_running; then die "o Plasma não fechou o painel; ele não foi restaurado."; fi
+}
+start_shell() {
+    case "$SHELL_UNIT" in
+        systemd) systemctl --user start plasma-plasmashell.service ;;
+        direct) setsid -f plasmashell >/dev/null 2>&1 ;;
+    esac
+}
+
+apply() {
+    variant='' panel=yes
+    for arg; do
+        case "$arg" in
+            light|claro) variant=light ;;
+            dark|escuro) variant=dark ;;
+            --keep-panel) panel=no ;;
+            *) usage >&2; exit 2 ;;
+        esac
+    done
+    user_env
+    need_session
+    if [ -z "$variant" ]; then
+        case "$(get kdeglobals General ColorScheme BreezeLight)" in *Dark*) variant=dark ;; *) variant=light ;; esac
+    fi
+    if [ "$variant" = dark ]; then name="Perspicio Escuro" wallpaper=/usr/share/wallpapers/Perspicio-Dark/
+    else name="Perspicio Claro" wallpaper=/usr/share/wallpapers/Perspicio-Light/; fi
+
+    # O "antes" é guardado uma vez só: trocar de claro para escuro não o substitui
+    mkdir -p "$STATE"
+    if [ ! -f "$STATE/before" ]; then
+        get kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop > "$STATE/before-package"
+        snapshot > "$STATE/before.new"
+        mv "$STATE/before.new" "$STATE/before"
+    fi
+    if [ "$panel" = yes ] && [ ! -d "$STATE/panel" ]; then
+        mkdir "$STATE/panel"
+        for f in $PANEL_FILES; do
+            [ ! -f "$CONF/$f" ] || cp -p "$CONF/$f" "$STATE/panel/$f"
+        done
+    fi
+
+    if [ "$panel" = yes ]; then
+        plasma-apply-lookandfeel --resetLayout --apply "org.perspicio.$variant.desktop"
+        add_favorites || true
+    else
+        plasma-apply-lookandfeel --apply "org.perspicio.$variant.desktop"
+        plasma-apply-wallpaperimage "$wallpaper" >/dev/null || true
+    fi
+    # O texto da tela de bloqueio do KDE é sempre branco: o wallpaper escuro serve aos dois temas
+    put kscreenlockerrc "$LOCK" Image /usr/share/wallpapers/Perspicio-Dark/
+    put kscreenlockerrc "$LOCK" PreviewImage /usr/share/wallpapers/Perspicio-Dark/
+    # O Plasma abre a tela de abertura antes de ler os padrões do tema; ela precisa estar aqui
+    put ksplashrc KSplash Engine KSplashQML
+    put ksplashrc KSplash Theme "org.perspicio.$variant.desktop"
+    put kwinrc Effect-blur BlurStrength 7
+    put kwinrc org.kde.kdecoration2 ButtonsOnLeft ""
+    put kwinrc org.kde.kdecoration2 ButtonsOnRight IAX
+    [ ! -f "$STATE/effects-before" ] || plasma-apply-desktoptheme perspicio-solid >/dev/null
+    refresh_style
+    kwin /KWin org.kde.KWin.reconfigure
+    kwin /Effects org.kde.kwin.Effects.reconfigureEffect string:blur
+    snapshot > "$STATE/after"
+    say "Visual $name aplicado. Para voltar ao anterior: perspicio-branding revert"
+}
+
+effects() {
+    user_env
+    file="$STATE/effects-before"
+    case "${1-}" in
+        off)
+            mkdir -p "$STATE"
+            if [ ! -f "$file" ]; then
+                { get kwinrc Plugins blurEnabled ""; get kdeglobals KDE AnimationDurationFactor ""; } > "$file"
+            fi
+            put kwinrc Plugins blurEnabled false
+            put kdeglobals KDE AnimationDurationFactor 0
+            [ "$(get plasmarc Theme name)" != perspicio ] || plasma-apply-desktoptheme perspicio-solid >/dev/null
+            kwin /Effects org.kde.kwin.Effects.unloadEffect string:blur
+            say "Transparências, desfoque e animações desligados." ;;
+        on)
+            [ -f "$file" ] || { say "Os efeitos já estão no padrão."; return 0; }
+            blur=$(sed -n 1p "$file")
+            factor=$(sed -n 2p "$file")
+            if [ -n "$blur" ]; then put kwinrc Plugins blurEnabled "$blur"; else unset_key kwinrc Plugins blurEnabled; fi
+            if [ -n "$factor" ]; then put kdeglobals KDE AnimationDurationFactor "$factor"
+            else unset_key kdeglobals KDE AnimationDurationFactor; fi
+            [ "$(get plasmarc Theme name)" != perspicio-solid ] || plasma-apply-desktoptheme perspicio >/dev/null
+            [ "$blur" = false ] || kwin /Effects org.kde.kwin.Effects.loadEffect string:blur
+            rm -f -- "${file:?}"
+            say "Efeitos religados." ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    kwin /KWin org.kde.KWin.reconfigure
+}
+
+revert() {
+    user_env
+    [ -f "$STATE/before" ] || { say "O visual do Perspicio não foi aplicado por este usuário; nada a desfazer."; return 0; }
+    need_session
+    [ ! -f "$STATE/effects-before" ] || effects on >/dev/null
+    snapshot > "$STATE/now"
+
+    plasma-apply-lookandfeel --apply "$(cat "$STATE/before-package")"
+    # O que a pessoa mudou depois de aplicar é escolha dela e fica como está
+    echo "$KEYS" | while IFS='|' read -r file group key default; do
+        now=$(lookup "$STATE/now" "$file" "$group" "$key")
+        case "$now" in
+            "$(lookup "$STATE/after" "$file" "$group" "$key")"|perspicio|perspicio-solid|Perspicio*|org.perspicio.*|/usr/share/wallpapers/Perspicio-*)
+                want=$(lookup "$STATE/before" "$file" "$group" "$key") ;;
+            *) want=$now ;;
+        esac
+        [ "$(get "$file" "$group" "$key" "$default")" != "$want" ] || continue
+        case "$key" in
+            ColorScheme) plasma-apply-colorscheme "$want" >/dev/null </dev/null || true ;;
+            name) plasma-apply-desktoptheme "$want" >/dev/null </dev/null || true ;;
+            cursorTheme) plasma-apply-cursortheme "$want" >/dev/null </dev/null || true ;;
+            *) if [ -n "$want" ]; then put "$file" "$group" "$key" "$want" </dev/null
+               else unset_key "$file" "$group" "$key" </dev/null; fi ;;
+        esac
+    done
+    refresh_style
+    kwin /KWin org.kde.KWin.reconfigure
+    kwin /Effects org.kde.kwin.Effects.reconfigureEffect string:blur
+
+    remove_favorites >/dev/null
+    if [ -d "$STATE/panel" ]; then
+        stop_shell
+        # O painel em uso, com o que a pessoa mudou nele, vai para uma cópia ao lado
+        saved="$STATE-panel-$(date +%Y%m%d-%H%M%S)"
+        mkdir -p "$saved"
+        for f in $PANEL_FILES; do
+            [ ! -f "$CONF/$f" ] || mv "$CONF/$f" "$saved/$f"
+            [ ! -f "$STATE/panel/$f" ] || cp -p "$STATE/panel/$f" "$CONF/$f"
+        done
+        start_shell
+    fi
+    for f in $PANEL_FILES; do rm -f -- "${STATE:?}/panel/${f:?}"; done
+    rm -f -- "${STATE:?}/before" "${STATE:?}/before-package" "${STATE:?}/after" "${STATE:?}/now"
+    [ ! -d "$STATE/panel" ] || rmdir "$STATE/panel"
+    rmdir "$STATE" 2>/dev/null || true
+    say "Visual anterior restaurado. Saia e entre de novo para atualizar os aplicativos abertos."
+}
+
+# ==================== Sistema ====================
+
+need_root() { [ "$(id -u)" -eq 0 ] || die "é preciso ser root (use sudo)."; }
+
+# "tema|arquivo" em vigor, na ordem de leitura do SDDM (o último vence)
+sddm_current() {
+    for f in /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf.d/*.conf /etc/sddm.conf; do
+        [ -f "$f" ] || continue
+        awk -v f="$f" '/^[ \t]*\[/ { t = ($0 ~ /^[ \t]*\[Theme\]/) }
+                       t && /^[ \t]*Current[ \t]*=/ { sub(/^[^=]*=[ \t]*/, ""); print $0 "|" f }' "$f"
+    done | tail -n 1
+}
+
+plymouth_current() {
+    if have plymouth-set-default-theme; then plymouth-set-default-theme 2>/dev/null || true
+    else basename "$(readlink -f "$PLYMOUTH_ALT" 2>/dev/null || true)" .plymouth; fi
+}
+rebuild_initramfs() { if have update-initramfs; then update-initramfs -u; fi; }
+
+plymouth_enable() {
+    if ! have plymouthd; then say "Plymouth: não está instalado; animação de inicialização ignorada."; return 0; fi
+    if [ ! -e "$(plymouth --get-splash-plugin-path 2>/dev/null)/script.so" ]; then
+        say "Plymouth: falta o módulo script (pacote plymouth-themes); animação ignorada."; return 0
+    fi
+    if [ "$(plymouth_current)" = perspicio ]; then say "Plymouth: já usa o tema do Perspicio."; return 0; fi
+    if have plymouth-set-default-theme; then
+        plymouth_current > "$ETC/plymouth-before"
+        [ ! -f "$PLYMOUTH_CONF" ] || cp -p "$PLYMOUTH_CONF" "$ETC/plymouthd.conf.before"
+        plymouth-set-default-theme perspicio
+        cp -p "$PLYMOUTH_CONF" "$ETC/plymouthd.conf.after"
+    else
+        update-alternatives --quiet --install "$PLYMOUTH_ALT" default.plymouth "$PLYMOUTH_THEME" 10
+        update-alternatives --quiet --set default.plymouth "$PLYMOUTH_THEME"
+        echo alternatives > "$ETC/plymouth-before"
+    fi
+    rebuild_initramfs
+    say "Plymouth: tema ativado."
+    if ! grep -qw splash /proc/cmdline 2>/dev/null; then
+        say "          A animação só aparece com o parâmetro \"splash\" na inicialização."
+        say "          O GRUB não foi alterado; veja como testar em /usr/share/doc/perspicio-branding/README.md"
+    fi
+}
+
+plymouth_disable() {
+    [ -f "$ETC/plymouth-before" ] || return 0
+    before=$(cat "$ETC/plymouth-before")
+    if [ "$before" = alternatives ]; then
+        update-alternatives --quiet --remove default.plymouth "$PLYMOUTH_THEME" || true
+    elif [ "$(plymouth_current)" = perspicio ]; then
+        if ! cmp -s "$PLYMOUTH_CONF" "$ETC/plymouthd.conf.after"; then
+            # O administrador editou o arquivo depois: troca só o tema
+            plymouth-set-default-theme "$before" || plymouth-set-default-theme --reset || true
+        elif [ -f "$ETC/plymouthd.conf.before" ]; then
+            cp -p "$ETC/plymouthd.conf.before" "$PLYMOUTH_CONF"
+        else
+            rm -f /etc/plymouth/plymouthd.conf      # não existia antes da ativação
+        fi
+    fi
+    rm -f /etc/perspicio-branding/plymouth-before /etc/perspicio-branding/plymouthd.conf.before \
+          /etc/perspicio-branding/plymouthd.conf.after
+    rebuild_initramfs
+    say "Plymouth: tema anterior restaurado."
+}
+
+splash_is_ours() { grep -q '^# Criado por "perspicio-branding' "$SPLASH_CONF" 2>/dev/null; }
+
+system_enable() {
+    variant=light plymouth=yes
+    for arg; do
+        case "$arg" in
+            light|claro) variant=light ;;
+            dark|escuro) variant=dark ;;
+            --no-plymouth) plymouth=no ;;
+            *) usage >&2; exit 2 ;;
+        esac
+    done
+    need_root
+    mkdir -p "$ETC"
+    echo "$variant" > "$ETC/default-theme"
+    say "Sessão: Perspicio ($variant) é o padrão de quem não escolheu outro tema, a partir do próximo login."
+
+    # Lido antes da camada XDG do Perspicio; um arquivo do administrador é respeitado
+    if [ ! -e "$SPLASH_CONF" ] || splash_is_ours; then
+        printf '# Criado por "perspicio-branding system enable"; "system disable" o remove.\n[KSplash]\nEngine=KSplashQML\nTheme=org.perspicio.%s.desktop\n' "$variant" > "$SPLASH_CONF"
+    fi
+
+    if [ -d "$SDDM_THEME" ] && have sddm; then
+        mkdir -p /etc/sddm.conf.d
+        printf '# Criado por "perspicio-branding system enable"; "system disable" o remove.\n[Theme]\nCurrent=perspicio\n' > "$SDDM_CONF"
+        current=$(sddm_current)
+        if [ "${current%%|*}" = perspicio ]; then say "Login (SDDM): tema ativado."
+        else say "Login (SDDM): ${current##*|} escolhe o tema \"${current%%|*}\" e tem prioridade; essa escolha foi mantida."; fi
+    else
+        say "Login: o SDDM não está instalado; tema ignorado."
+    fi
+    if [ "$plymouth" = yes ]; then plymouth_enable; fi
+}
+
+system_disable() {
+    need_root
+    if [ ! -e "$ETC" ] && [ ! -e "$SDDM_CONF" ]; then say "O visual do sistema não está ativo."; return 0; fi
+    if splash_is_ours; then rm -f /etc/xdg/ksplashrc; fi
+    rm -f /etc/sddm.conf.d/20-perspicio-branding.conf /etc/perspicio-branding/default-theme
+    plymouth_disable
+    rmdir "$ETC" 2>/dev/null || true
+    say "Padrões anteriores de sessão e login restaurados."
+}
+
+status() {
+    say "Perspicio Branding $VERSION"
+    if [ -r "$ETC/default-theme" ]; then say "Sessão padrão:  Perspicio ($(cat "$ETC/default-theme"))"
+    else say "Sessão padrão:  a do Debian"; fi
+    current=$(sddm_current)
+    current=${current%%|*}
+    say "Login (SDDM):   ${current:-padrão do SDDM}"
+    if have plymouthd; then say "Plymouth:       $(plymouth_current)"; fi
+    if [ "$(id -u)" -ne 0 ] && have kreadconfig6; then
+        user_env
+        say "Seu tema:       $(get kdeglobals KDE LookAndFeelPackage org.kde.breeze.desktop)"
+        if [ -f "$STATE/before" ]; then say "Reversão:       disponível (perspicio-branding revert)"
+        else say "Reversão:       nada a desfazer"; fi
+        if [ -f "$STATE/effects-before" ]; then say "Efeitos:        desligados"; fi
+    fi
+}
+
+command=${1-}
+[ $# -eq 0 ] || shift
+case "$command" in
+    apply) apply "$@" ;;
+    effects) effects "$@" ;;
+    revert) revert ;;
+    status) status ;;
+    system)
+        action=${1-}
+        [ $# -eq 0 ] || shift
+        case "$action" in enable) system_enable "$@" ;; disable) system_disable ;; *) usage >&2; exit 2 ;; esac ;;
+    -h|--help|help) usage ;;
+    --version) say "$VERSION" ;;
+    *) usage >&2; exit 2 ;;
+esac

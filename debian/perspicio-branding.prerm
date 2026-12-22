@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+# Antes de os arquivos saírem, login e inicialização voltam ao que eram
+if [ "$1" = remove ]; then
+    perspicio-branding system disable || true
+    echo "Quem ainda usa o tema passa ao Breeze. Para voltar ao visual exato de antes, rode"
+    echo "\"perspicio-branding revert\" na sessão de cada usuário antes de remover o pacote."
+fi
+
+#DEBHELPER#
+
+exit 0

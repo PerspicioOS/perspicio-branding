@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+# Em uma atualização com o Plymouth ativo, a imagem de inicialização recebe os arquivos novos
+if [ "$1" = configure ] && [ -n "$2" ] && [ -f /etc/perspicio-branding/plymouth-before ] \
+   && command -v update-initramfs >/dev/null; then
+    update-initramfs -u
+fi
+
+#DEBHELPER#
+
+exit 0

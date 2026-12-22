@@ -1,0 +1,43 @@
+.TH PERSPICIO-BRANDING 8 "dezembro de 2026" "Perspicio OS" "Administração do sistema"
+.SH NOME
+perspicio-branding \- ativa e desfaz a identidade visual do Perspicio OS
+.SH SINOPSE
+.B perspicio-branding apply
+[light|dark] [\-\-keep\-panel]
+.br
+.B perspicio-branding effects
+off|on
+.br
+.B perspicio-branding revert
+.br
+.B perspicio-branding status
+.br
+.B perspicio-branding system enable
+[light|dark] [\-\-no\-plymouth]
+.br
+.B perspicio-branding system disable
+.SH DESCRIÇÃO
+Instalar o pacote não muda a aparência do sistema. Os comandos
+.BR apply ,
+.B effects
+e
+.B revert
+agem só no usuário que os chama, dentro da sessão do Plasma. O estado anterior é guardado em
+.I ~/.local/state/perspicio-branding
+e devolvido por
+.BR revert ,
+sem desfazer o que a pessoa mudou depois.
+.PP
+.B system enable
+torna o tema o padrão de quem não escolheu outro e ativa o login (SDDM) e a animação de
+inicialização (Plymouth). Exige root.
+.B system disable
+desfaz tudo; remover o pacote também.
+.SH ARQUIVOS
+.I /etc/perspicio-branding/default-theme
+.br
+.I /etc/xdg/ksplashrc
+.br
+.I /etc/sddm.conf.d/20\-perspicio\-branding.conf
+.br
+.I /usr/share/sddm/themes/perspicio/theme.conf.user

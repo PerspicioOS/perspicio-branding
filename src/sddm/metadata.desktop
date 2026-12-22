@@ -1,0 +1,16 @@
+[SddmGreeterTheme]
+Name=Perspicio
+Description=Perspicio OS login screen
+Description[pt_BR]=Tela de login do Perspicio OS
+Author=Perspicio OS
+Copyright=(c) 2026 Perspicio OS
+License=MIT
+Type=sddm-theme
+Version=@VERSION@
+Website=https://github.com/PerspicioOS
+Screenshot=preview.jpg
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=perspicio
+Theme-API=2.0
+QtVersion=6

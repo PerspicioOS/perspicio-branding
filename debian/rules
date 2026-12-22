@@ -1,0 +1,24 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	python3 tools/build.py
+
+override_dh_auto_test:
+	sh tests/static.sh
+
+override_dh_auto_install:
+	mkdir -p debian/perspicio-branding
+	cp -a build/root/. debian/perspicio-branding/
+
+override_dh_auto_clean:
+	rm -rf build
+
+# As imagens oficiais seguem no pacote exatamente como foram entregues
+override_dh_strip_nondeterminism:
+
+# xz: aceito por qualquer versão do dpkg e do reprepro
+override_dh_builddeb:
+	dh_builddeb -- -Zxz

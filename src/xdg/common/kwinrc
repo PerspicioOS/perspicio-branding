@@ -1,0 +1,9 @@
+# Desfoque moderado (a escala do KWin vai de 1 a 15)
+[Effect-blur]
+BlurStrength=7
+NoiseStrength=0
+
+# Minimizar, maximizar e fechar, na ordem dos aplicativos nativos
+[org.kde.kdecoration2]
+ButtonsOnLeft=
+ButtonsOnRight=IAX

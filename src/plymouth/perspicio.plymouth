@@ -1,0 +1,10 @@
+[Plymouth Theme]
+Name=Perspicio
+Name[pt_BR]=Perspicio
+Description=Perspicio OS monogram with a gentle pulse
+Description[pt_BR]=Monograma do Perspicio OS com um pulso discreto
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/perspicio
+ScriptFile=/usr/share/plymouth/themes/perspicio/perspicio.script

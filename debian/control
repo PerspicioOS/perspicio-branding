@@ -1,0 +1,36 @@
+Source: perspicio-branding
+Section: kde
+Priority: optional
+Maintainer: Perspicio OS <contato@perspicio.invalid>
+Build-Depends: debhelper-compat (= 13), python3:any
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/PerspicioOS/perspicio-branding
+Vcs-Git: https://github.com/PerspicioOS/perspicio-branding.git
+Vcs-Browser: https://github.com/PerspicioOS/perspicio-branding
+
+Package: perspicio-branding
+Architecture: all
+Depends: ${misc:Depends},
+         breeze-icon-theme,
+         dbus-bin,
+         kwin-common (>= 4:6.3),
+         libkf6config-bin,
+         plasma-desktop (>= 4:6.3),
+         plasma-workspace (>= 4:6.3),
+         qml6-module-qtquick-effects
+Recommends: plymouth,
+            plymouth-label,
+            plymouth-themes,
+            sddm
+Suggests: fine, pconfig, pstore, vox
+Enhances: perspicio-desktop
+Description: identidade visual do Perspicio OS
+ Temas globais Perspicio Claro e Perspicio Escuro para o KDE Plasma, com
+ esquemas de cores, estilo do Plasma, decoração de janelas, ícones, wallpapers
+ oficiais, tela de abertura, painel inferior flutuante, tela de login (SDDM) e
+ animação de inicialização (Plymouth).
+ .
+ Instalar este pacote não muda a aparência do sistema: o comando
+ perspicio-branding ativa e desfaz o visual, por usuário ou para o computador.
+ Sem serviços residentes; nenhum arquivo do Debian ou do KDE é substituído.

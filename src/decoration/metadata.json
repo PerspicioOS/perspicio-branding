@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "KWin/Decoration",
+    "KPlugin": {
+        "Authors": [{ "Name": "Perspicio OS" }],
+        "Description": "Window frame matching the native Perspicio OS apps",
+        "Description[pt_BR]": "Moldura de janela igual à dos aplicativos nativos do Perspicio OS",
+        "Id": "kwin4_decoration_qml_perspicio",
+        "License": "MIT",
+        "Name": "Perspicio"
+    }
+}
