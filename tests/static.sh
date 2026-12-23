@@ -6,7 +6,10 @@ fail() { echo "FALHOU: $*" >&2; exit 1; }
 R=build/root
 
 for f in src/command/perspicio-branding src/session/*.sh debian/*.postinst debian/*.prerm debian/*.postrm tests/*.sh build-deb.sh; do
-    sh -n "$f" || fail "sintaxe de $f"
+    case "$(head -n 1 "$f")" in
+        *bash*) bash -n "$f" ;;
+        *) sh -n "$f" ;;
+    esac || fail "sintaxe de $f"
 done
 [ "$(cat VERSION)" = "$(sed -n '1s/.*(\(.*\)).*/\1/p' debian/changelog)" ] || fail "VERSION e debian/changelog diferem"
 
