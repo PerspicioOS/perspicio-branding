@@ -7,7 +7,7 @@ Identidade visual do Perspicio OS para o Debian 13 com KDE Plasma 6.3. Usa só o
 ## Ativar
 
 ```sh
-sudo apt install ./perspicio-branding_0.1.0_all.deb
+sudo apt install ./perspicio-branding_0.1.1_all.deb
 
 # Para o seu usuário, em um terminal dentro da sessão do Plasma (sem sudo)
 perspicio-branding apply light      # ou dark; --keep-panel mantém o seu painel
